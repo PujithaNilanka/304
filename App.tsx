@@ -622,13 +622,18 @@ export default function App() {
                       style={({ pressed }) => [
                         styles.fanCard,
                         styles.trumpIndicatorCard,
+                        indicatorPeeked && styles.peekedTrumpIndicatorCard,
+                        indicatorPeeked
+                          && (game.trumpIndicator?.suit === 'hearts' || game.trumpIndicator?.suit === 'diamonds')
+                          && styles.redCard,
                         pressed && userIndicatorPlayable && styles.cardPressed,
-                        !userIndicatorPlayable && styles.indicatorDisabled,
+                        !userIndicatorPlayable && !indicatorPeeked && styles.indicatorDisabled,
                       ]}
                     >
                       <Text
                         style={[
                           styles.indicatorMark,
+                          indicatorPeeked && styles.peekedIndicatorText,
                           indicatorPeeked && (game.trumpIndicator.suit === 'hearts' || game.trumpIndicator.suit === 'diamonds') && styles.redText,
                         ]}
                       >
@@ -637,6 +642,7 @@ export default function App() {
                       <Text
                         style={[
                           styles.indicatorLabel,
+                          indicatorPeeked && styles.peekedIndicatorText,
                           indicatorPeeked && (game.trumpIndicator.suit === 'hearts' || game.trumpIndicator.suit === 'diamonds') && styles.redText,
                         ]}
                       >
@@ -761,6 +767,8 @@ const styles = StyleSheet.create({
   peekIndicatorButton: { alignItems: 'center', backgroundColor: '#19392e', borderColor: '#527b62', borderRadius: 5, borderWidth: 1, justifyContent: 'center', marginBottom: 3, minWidth: 49, paddingHorizontal: 4, paddingVertical: 2 },
   peekIndicatorText: { color: '#d8b56d', fontSize: 8, fontWeight: '900', letterSpacing: 0.5 },
   trumpIndicatorCard: { alignItems: 'center', backgroundColor: '#274c3b', borderColor: '#d8b56d', borderRadius: 8, borderWidth: 1, justifyContent: 'center' },
+  peekedTrumpIndicatorCard: { backgroundColor: '#f5edda', borderColor: '#e4d8bb' },
+  peekedIndicatorText: { color: '#1b352a' },
   indicatorMark: { color: '#fff1ca', fontSize: 24, fontWeight: '800' },
   indicatorLabel: { color: '#d8b56d', fontSize: 7, fontWeight: '900', letterSpacing: 0.6 },
   indicatorDisabled: { opacity: 0.55 },

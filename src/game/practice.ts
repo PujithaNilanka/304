@@ -293,7 +293,9 @@ export function getLegalPracticeCards(game: PracticeGame, player: number): Card[
     && !game.trumpRevealed
     && !game.indicatorPlayed;
   if (indicatorIsReserved && game.trumpIndicator) {
-    if (anotherPlayerPlayedVisibleTrump(game, player)) return [game.trumpIndicator];
+    if (anotherPlayerPlayedVisibleTrump(game, player)) {
+      legal = [...legal, game.trumpIndicator];
+    }
 
     const canCut = leadSuit !== undefined
       && leadSuit !== game.trump
