@@ -109,6 +109,41 @@ function TeamScore({
   );
 }
 
+function TrickWinMarkers({ count }: { count: number }) {
+  if (count === 0) return null;
+
+  return (
+    <View
+      accessible
+      accessibilityLabel={`${count} trick${count === 1 ? '' : 's'} won`}
+      style={styles.trickWinMarkers}
+    >
+      {Array.from({ length: count }, (_, trickIndex) => (
+        <View
+          key={trickIndex}
+          style={[
+            styles.trickWinMarker,
+            trickIndex > 0 && styles.trickWinMarkerGap,
+          ]}
+        >
+          {Array.from({ length: 4 }, (_, cardIndex) => (
+            <View
+              key={cardIndex}
+              style={[
+                styles.trickMarkerCard,
+                {
+                  left: cardIndex * 1.4,
+                  transform: [{ rotate: `${(cardIndex - 1.5) * 8}deg` }],
+                },
+              ]}
+            />
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+}
+
 function SeatPanel({
   game,
   player,
@@ -142,6 +177,7 @@ function SeatPanel({
       <View style={styles.seatDetails}>
         <Text numberOfLines={1} style={styles.seatName}>{SEAT_NAMES[player]}</Text>
         <Text style={styles.seatMeta}>{game.tricksByPlayer[player]} tricks</Text>
+        <TrickWinMarkers count={game.tricksByPlayer[player]} />
         {bidRole ? (
           <View style={styles.bidRoleBadge}>
             <Text style={styles.bidRoleText}>{bidRole}</Text>
@@ -697,6 +733,10 @@ const styles = StyleSheet.create({
   sideSeat: { flexDirection: 'column', gap: 4, paddingHorizontal: 4, paddingVertical: 7, width: 58 },
   bottomSeat: { alignSelf: 'center', minWidth: 150 },
   activeSeat: { borderColor: '#d8b56d' },
+  trickWinMarkers: { alignItems: 'center', flexDirection: 'row', height: 14, marginTop: 3 },
+  trickWinMarker: { height: 14, position: 'relative', width: 9 },
+  trickWinMarkerGap: { marginLeft: 1 },
+  trickMarkerCard: { backgroundColor: '#f5edda', borderColor: '#d8b56d', borderRadius: 1, borderWidth: 1, height: 9, position: 'absolute', top: 2, width: 4.5 },
   avatar: { alignItems: 'center', backgroundColor: '#527b62', borderColor: '#9bc8ae', borderRadius: 20, borderWidth: 1, height: 36, justifyContent: 'center', width: 36 },
   userAvatar: { backgroundColor: '#926d33', borderColor: '#e6c878' },
   avatarText: { color: '#fff7e3', fontSize: 9, fontWeight: '900' },

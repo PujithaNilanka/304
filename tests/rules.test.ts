@@ -267,6 +267,31 @@ describe('304 card rules', () => {
     assert.equal(game.hands[0].length + 1, 6);
   });
 
+  it('forces the trump maker to play the folded indicator on an exposed trump card', () => {
+    const game = makeClosedTrumpGame();
+    const indicator = card('Q', 'spades');
+    const hands = game.hands.map((hand) => [...hand]);
+    hands[0] = [card('K', 'spades'), card('A', 'hearts')];
+    const state: PracticeGame = {
+      ...game,
+      hands,
+      trump: 'spades',
+      trumpIndicator: indicator,
+      turn: 0,
+      currentTrick: [practicePlay(1, 'J', 'spades')],
+    };
+
+    assert.deepEqual(getLegalPracticeCards(state, 0), [indicator]);
+
+    const opened = playPracticeCard(state, 0, indicator.id);
+    assert.equal(opened.trumpRevealed, true);
+    assert.equal(opened.currentTrick[1].revealed, true);
+    assert.deepEqual(opened.trumpOpenEvent, {
+      indicator,
+      cuts: [{ player: 0, card: indicator }],
+    });
+  });
+
   it('forces a void player’s card face-down and keeps it hidden if it is not trump', () => {
     const game = makeClosedTrumpGame();
     const hands = game.hands.map((hand) => [...hand]);

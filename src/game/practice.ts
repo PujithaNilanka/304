@@ -261,6 +261,14 @@ export function choosePracticeTrump(
   };
 }
 
+function anotherPlayerPlayedVisibleTrump(game: PracticeGame, player: number): boolean {
+  return game.trump !== null && game.currentTrick.some(
+    (play) => play.player !== player
+      && play.card.suit === game.trump
+      && (!play.faceDown || play.revealed),
+  );
+}
+
 export function getLegalPracticeCards(game: PracticeGame, player: number): Card[] {
   if (game.phase !== 'playing' || !Number.isInteger(player) || player < 0 || player >= PLAYER_COUNT) {
     return [];
@@ -285,6 +293,8 @@ export function getLegalPracticeCards(game: PracticeGame, player: number): Card[
     && !game.trumpRevealed
     && !game.indicatorPlayed;
   if (indicatorIsReserved && game.trumpIndicator) {
+    if (anotherPlayerPlayedVisibleTrump(game, player)) return [game.trumpIndicator];
+
     const canCut = leadSuit !== undefined
       && leadSuit !== game.trump
       && !hasLeadSuit;
@@ -401,13 +411,17 @@ export function playPracticeCard(
   const leadSuit = game.currentTrick[0]?.card.suit;
   const cannotFollow = leadSuit !== undefined
     && !hand.some((candidate) => candidate.suit === leadSuit);
+  const opensTrumpWithIndicator = isTrumpIndicator
+    && anotherPlayerPlayedVisibleTrump(game, player);
   const currentTrick = [
-    ...game.currentTrick,
+    ...game.currentTrick.map((play) =>
+      opensTrumpWithIndicator && play.faceDown ? { ...play, revealed: true } : play,
+    ),
     {
       player,
       card,
       faceDown: !game.trumpRevealed && (isTrumpIndicator || cannotFollow),
-      revealed: false,
+      revealed: opensTrumpWithIndicator,
       isTrumpIndicator,
     },
   ];
@@ -416,6 +430,15 @@ export function playPracticeCard(
       ...game,
       hands,
       currentTrick,
+      trumpRevealed: game.trumpRevealed || opensTrumpWithIndicator,
+      trumpOpenEvent: opensTrumpWithIndicator && game.trumpIndicator
+        ? {
+          indicator: game.trumpIndicator,
+          cuts: currentTrick
+            .filter((play) => play.faceDown && play.card.suit === game.trump)
+            .map(({ player: cutPlayer, card: cutCard }) => ({ player: cutPlayer, card: cutCard })),
+        }
+        : game.trumpOpenEvent,
       indicatorPlayed: game.indicatorPlayed || isTrumpIndicator,
       turn: (player + 1) % PLAYER_COUNT,
     };
