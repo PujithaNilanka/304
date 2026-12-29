@@ -10,6 +10,16 @@ export const TRICKS_PER_HAND = CARDS_PER_PLAYER;
 export const TOTAL_CARD_POINTS = 304;
 export const MINIMUM_BID = 160;
 export const BID_INCREMENT = 10;
+export const TOKENS_PER_TEAM = 11;
+
+export type TokenLedger = {
+  won: [number, number];
+  lost: [number, number];
+};
+
+export function createTokenLedger(): TokenLedger {
+  return { won: [0, 0], lost: [0, 0] };
+}
 
 export type Card = {
   id: string;
@@ -138,7 +148,7 @@ export function resolveTrick(plays: PlayedCard[], trump: Suit): number {
 
 export type ContractScore = {
   success: boolean;
-  tokens: [number, number];
+  tokens: TokenLedger;
   winner: 0 | 1;
   tokenTransfer: number;
 };
@@ -147,7 +157,7 @@ export function scoreContract(
   bid: number,
   declaringPoints: number,
   declaringTeam: 0 | 1,
-  tokens: [number, number],
+  tokens: TokenLedger,
 ): ContractScore {
   if (!Number.isInteger(bid) || bid < 160 || bid > TOTAL_CARD_POINTS) {
     throw new RangeError(`A numeric contract must be between 160 and ${TOTAL_CARD_POINTS} points.`);
@@ -155,8 +165,10 @@ export function scoreContract(
   if (!Number.isInteger(declaringPoints) || declaringPoints < 0 || declaringPoints > TOTAL_CARD_POINTS) {
     throw new RangeError(`Team points must be between 0 and ${TOTAL_CARD_POINTS}.`);
   }
-  if (tokens.some((count) => !Number.isInteger(count) || count < 0)) {
-    throw new RangeError('Token counts must be non-negative integers.');
+  const tokenCounts = [...tokens.won, ...tokens.lost];
+  if (tokenCounts.some((count) =>
+    !Number.isInteger(count) || count < 0 || count > TOKENS_PER_TEAM)) {
+    throw new RangeError(`Token counts must be integers between 0 and ${TOKENS_PER_TEAM}.`);
   }
 
   const success = declaringPoints >= bid;
@@ -167,10 +179,13 @@ export function scoreContract(
     : TOTAL_CARD_POINTS - declaringPoints;
   const nominalTransfer = (success ? 1 : 2)
     + (winningPoints === TOTAL_CARD_POINTS ? 1 : 0);
-  const tokenTransfer = Math.min(nominalTransfer, tokens[loser]);
-  const nextTokens: [number, number] = [...tokens];
-  nextTokens[winner] += tokenTransfer;
-  nextTokens[loser] = Math.max(0, nextTokens[loser] - tokenTransfer);
+  const tokenTransfer = Math.min(nominalTransfer, TOKENS_PER_TEAM - tokens.lost[loser]);
+  const nextTokens: TokenLedger = {
+    won: [tokens.won[0], tokens.won[1]],
+    lost: [tokens.lost[0], tokens.lost[1]],
+  };
+  nextTokens.won[winner] += tokenTransfer;
+  nextTokens.lost[loser] += tokenTransfer;
 
   return { success, tokens: nextTokens, winner, tokenTransfer };
 }

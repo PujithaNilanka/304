@@ -12,9 +12,16 @@ import {
 import {
   type Card,
   type Suit,
+  type TokenLedger,
+  BID_INCREMENT,
+  CARDS_PER_PLAYER,
+  createTokenLedger,
   MINIMUM_BID,
   INITIAL_DEAL_CARDS_PER_PLAYER,
+  PLAYER_COUNT,
   TRICKS_PER_HAND,
+  TOKENS_PER_TEAM,
+  TOTAL_CARD_POINTS,
   nextDealer,
   nextBid,
   previousBid,
@@ -28,6 +35,8 @@ import {
   getLegalPracticeCards,
   passPracticeBid,
   playPracticeCard,
+  mustOpenAtMinimum,
+  OPENING_BID_POINT_THRESHOLD,
   PRACTICE_DEALER,
   startPracticeHand,
   takeComputerTurn,
@@ -46,6 +55,56 @@ const SUIT_NAMES: Record<Suit, string> = {
   diamonds: 'Diamonds',
   hearts: 'Hearts',
 };
+const HELP_SECTIONS = [
+  {
+    title: 'The teams and the goal',
+    paragraphs: [
+      `There are ${PLAYER_COUNT} players. You and Partner are a team; West and East are the opposing team.`,
+      `Win tricks to collect card points. The bidding team must collect at least its bid. Each team starts with ${TOKENS_PER_TEAM} tokens of its own color; the match ends when a team loses all its own-color tokens.`,
+    ],
+  },
+  {
+    title: 'Cards and points',
+    paragraphs: [
+      `This version of 304 uses ${PLAYER_COUNT * CARDS_PER_PLAYER} cards: Q, K, 10, A, 9, and J in each suit. Sevens and eights are not used.`,
+      `Card points are J = 30, 9 = 20, A = 11, 10 = 10, K = 3, and Q = 2. Together the cards are worth ${TOTAL_CARD_POINTS} points.`,
+      'When comparing cards, strength is J, 9, A, 10, K, Q. A trump beats a card from another suit.',
+    ],
+  },
+  {
+    title: 'Deal and bidding',
+    paragraphs: [
+      `The dealer gives each player ${INITIAL_DEAL_CARDS_PER_PLAYER} cards. Bidding starts with the player to the dealer's right. Bid the points your team expects to take, raise by ${BID_INCREMENT}, or pass. The opening bid is ${MINIMUM_BID}.`,
+      `If either player on a team has more than ${OPENING_BID_POINT_THRESHOLD} points in their first ${INITIAL_DEAL_CARDS_PER_PLAYER} cards, that team must open at ${MINIMUM_BID}. The other team may raise; after an opening bid, normal raise/pass rules apply.`,
+      `The highest bidder chooses one of their first ${INITIAL_DEAL_CARDS_PER_PLAYER} cards as a secret trump indicator. Its suit becomes trump. The remaining cards are then dealt, so each player has ${CARDS_PER_PLAYER} cards for ${TRICKS_PER_HAND} tricks.`,
+    ],
+  },
+  {
+    title: 'Playing a trick',
+    paragraphs: [
+      'The player to the dealer\'s right leads the first trick, even if someone else won the bid. Play one card in turn. Follow the suit that was led if you have one; otherwise you may play another suit.',
+      'After all four players play, the highest card in the led suit wins unless a trump was played. If there are trumps, the highest trump wins. The winner collects the trick and leads the next one.',
+      'The four-card stacks beside players show how many tricks each player has won.',
+    ],
+  },
+  {
+    title: 'Closed trump and folded cards',
+    paragraphs: [
+      'The trump indicator stays folded and its suit is secret until trump opens. As the trump holder, you can peek at your folded indicator without playing it.',
+      'While trump is closed, if you cannot follow suit, your card is played face-down. If a face-down card is trump, the trick\'s folded cards and the indicator are revealed at the end of the trick; trump stays open for the rest of the hand.',
+      'When another player visibly plays a card of the hidden trump suit, the trump holder may play the folded indicator to open trump immediately. They may also choose another legal card to keep trump closed. If the holder is void in the led suit, they must play their cut or discard before peeking at opponents\' folded cards.',
+      'If the trump holder is leading the first trick from the dealer\'s right, they cannot lead trump. If every card they can lead is trump, trump opens automatically. A bid of 250 or more also opens trump after the first trick.',
+      'If trump opens without the indicator being played, it returns to the player who selected it.',
+    ],
+  },
+  {
+    title: 'Scoring and winning',
+    paragraphs: [
+      `After ${TRICKS_PER_HAND} tricks, a successful contract gives the bidding team one token from the opponents. If the bid is missed, the opponents get two tokens. The team that takes all ${TOTAL_CARD_POINTS} points gets one extra token.`,
+      'A team can only give away tokens of its own color. Tokens it has won from the opponents do not protect its own tokens; the team that loses all its own-color tokens loses the match.',
+    ],
+  },
+];
 
 function CardButton({
   card,
@@ -92,19 +151,23 @@ function RevealCard({ card }: { card: Card }) {
 function TeamScore({
   name,
   points,
-  tokens,
+  tokensWon,
+  tokensLost,
   highlighted,
 }: {
   name: string;
   points: number;
-  tokens: number;
+  tokensWon: number;
+  tokensLost: number;
   highlighted: boolean;
 }) {
   return (
     <View style={[styles.scoreTeam, highlighted && styles.highlightedScore]}>
       <Text style={styles.scoreName}>{name}</Text>
       <Text style={styles.scorePoints}>{points}<Text style={styles.scoreUnit}> pts</Text></Text>
-      <Text style={styles.scoreMeta}>{tokens} tokens</Text>
+      <Text style={styles.scoreMeta}>
+        Won {tokensWon} · Lost {tokensLost}/{TOKENS_PER_TEAM}
+      </Text>
     </View>
   );
 }
@@ -198,7 +261,8 @@ function SeatPanel({
 
 export default function App() {
   const [game, setGame] = useState<PracticeGame | null>(null);
-  const [tokens, setTokens] = useState<[number, number]>([11, 11]);
+  const [showHelp, setShowHelp] = useState(false);
+  const [tokens, setTokens] = useState<TokenLedger>(createTokenLedger);
   const [openingBid, setOpeningBid] = useState(MINIMUM_BID);
   const [dealer, setDealer] = useState(PRACTICE_DEALER);
   const [indicatorPeeked, setIndicatorPeeked] = useState(false);
@@ -217,7 +281,7 @@ export default function App() {
   }, [game?.currentTrick.length, game?.lastTrick, game?.trumpMaker]);
 
   useEffect(() => {
-    if (!game || game.result || game.turn === 0) return;
+    if (showHelp || !game || game.result || game.turn === 0) return;
     const timer = setTimeout(() => {
       setGame((current) => {
         if (!current || current.result || current.turn === 0) return current;
@@ -229,7 +293,7 @@ export default function App() {
       });
     }, 650);
     return () => clearTimeout(timer);
-  }, [game]);
+  }, [game, showHelp]);
 
   const startHand = () => {
     setOpeningBid(MINIMUM_BID);
@@ -242,7 +306,7 @@ export default function App() {
     const nextHandDealer = nextDealer(game.dealer);
     setDealer(nextHandDealer);
     if (game.matchWinner !== null) {
-      setTokens([11, 11]);
+      setTokens(createTokenLedger());
       setGame(null);
       return;
     }
@@ -264,6 +328,8 @@ export default function App() {
     : [];
   const userCanPlay = game?.phase === 'playing' && game.turn === 0 && !game.result;
   const userCanChooseTrump = game?.phase === 'choose-trump' && game.turn === 0;
+  const userMustOpen = game ? mustOpenAtMinimum(game, 0) : false;
+  const activePlayerMustOpen = game ? mustOpenAtMinimum(game, game.turn) : false;
   const userIndicatorReserved = game?.trumpMaker === 0
     && game.trumpIndicator !== null
     && !game.trumpRevealed
@@ -291,48 +357,119 @@ export default function App() {
   return (
     <View style={styles.screen}>
       <StatusBar style="light" />
-      {!game ? (
+      {showHelp ? (
+        <View style={styles.helpScreen}>
+          <View style={styles.helpHeader}>
+            <View>
+              <Text style={styles.eyebrow}>304 GAME RULES</Text>
+              <Text style={styles.helpTitle}>How to play</Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setShowHelp(false)}
+              style={({ pressed }) => [styles.helpBackButton, pressed && styles.suitPressed]}
+            >
+              <Text style={styles.helpBackText}>{game ? 'Back to game' : 'Back'}</Text>
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={styles.helpContent}>
+            <Text style={styles.helpIntro}>
+              This guide covers this four-player version of 304. In virtual-player mode, you play with three computer opponents.
+            </Text>
+            {HELP_SECTIONS.map(({ title, paragraphs }) => (
+              <View key={title} style={styles.helpSection}>
+                <Text style={styles.helpSectionTitle}>{title}</Text>
+                {paragraphs.map((paragraph) => (
+                  <Text key={paragraph} style={styles.helpText}>{paragraph}</Text>
+                ))}
+              </View>
+            ))}
+          </ScrollView>
+        </View>
+      ) : !game ? (
         <ScrollView contentContainerStyle={styles.welcome}>
           <Text style={styles.eyebrow}>SRI LANKAN CARD GAME</Text>
           <Text style={styles.title}>304</Text>
           <Text style={styles.pronunciation}>three-nought-four</Text>
           <Text style={styles.intro}>
-            A partnership game of tricks, trump and teamwork. Deal the first cards,
-            bid for the contract and play a practice hand against three computer players.
+            A partnership game of tricks, trump and teamwork. Bid for the contract,
+            collect card points and work with your partner to win.
           </Text>
-          <View style={styles.practiceNote}>
-            <Text style={styles.noteTitle}>PRACTICE TABLE</Text>
-            <Text style={styles.noteText}>
-              24 cards (7s and 8s removed) · 6 tricks
-            </Text>
-            <Text style={styles.noteText}>
-              Deal {INITIAL_DEAL_CARDS_PER_PLAYER} cards each, bid from 160, then choose trump.
-              11 tokens per team.
-            </Text>
+          <Text style={[styles.eyebrow, styles.modePrompt]}>CHOOSE HOW TO PLAY</Text>
+          <View style={styles.modeOptions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Play with virtual players"
+              onPress={startHand}
+              style={({ pressed }) => [
+                styles.modeCard,
+                styles.virtualModeCard,
+                pressed && styles.suitPressed,
+              ]}
+            >
+              <View style={styles.modeCardCopy}>
+                <Text style={[styles.modeCardTitle, styles.virtualModeTitle]}>
+                  Play with virtual players
+                </Text>
+                <Text style={[styles.modeCardDescription, styles.virtualModeDescription]}>
+                  Start a game with three computer opponents.
+                </Text>
+              </View>
+              <Text style={styles.virtualModeArrow}>›</Text>
+            </Pressable>
+            <View
+              accessible
+              accessibilityLabel="Play with friends. Online tables coming soon."
+              style={[styles.modeCard, styles.onlineModeCard]}
+            >
+              <View style={styles.modeCardCopy}>
+                <Text style={styles.modeCardTitle}>Play with friends</Text>
+                <Text style={styles.modeCardDescription}>
+                  Create or join a table online.
+                </Text>
+              </View>
+              <View style={styles.comingSoonBadge}>
+                <Text style={styles.comingSoonText}>COMING SOON</Text>
+              </View>
+            </View>
           </View>
           <Pressable
             accessibilityRole="button"
-            onPress={startHand}
-            style={({ pressed }) => [styles.primaryButton, pressed && styles.suitPressed]}
+            onPress={() => setShowHelp(true)}
+            style={({ pressed }) => [
+              styles.helpLinkButton,
+              styles.welcomeHelpLinkButton,
+              pressed && styles.suitPressed,
+            ]}
           >
-            <Text style={styles.primaryButtonText}>Deal &amp; bid</Text>
+            <Text style={styles.helpLinkText}>How to play?</Text>
           </Pressable>
-          <Text style={styles.tokenSummary}>Your team: {tokens[0]} tokens  ·  Opponents: {tokens[1]}</Text>
+          <Text style={styles.tokenSummary}>
+            Each team starts with {TOKENS_PER_TEAM} own-color tokens.
+          </Text>
         </ScrollView>
       ) : (
         <View style={styles.table}>
           <View style={styles.tableHeader}>
             <View>
-              <Text style={styles.eyebrow}>PRACTICE TABLE</Text>
+              <Text style={styles.eyebrow}>304 TABLE</Text>
               <Text style={styles.tableTitle}>304</Text>
             </View>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setShowHelp(true)}
+              style={({ pressed }) => [styles.helpLinkButton, pressed && styles.suitPressed]}
+            >
+              <Text style={styles.helpLinkText}>How to play?</Text>
+            </Pressable>
           </View>
 
           <View style={styles.scoreRow}>
             <TeamScore
               name="YOUR TEAM"
               points={game.points[0]}
-              tokens={game.tokens[0]}
+              tokensWon={game.tokens.won[0]}
+              tokensLost={game.tokens.lost[0]}
               highlighted={game.turn % 2 === 0 && !game.result}
             />
             <View style={styles.trumpPill}>
@@ -355,7 +492,8 @@ export default function App() {
             <TeamScore
               name="OPPONENTS"
               points={game.points[1]}
-              tokens={game.tokens[1]}
+              tokensWon={game.tokens.won[1]}
+              tokensLost={game.tokens.lost[1]}
               highlighted={game.turn % 2 === 1 && !game.result}
             />
           </View>
@@ -389,19 +527,7 @@ export default function App() {
           <View style={[styles.middleRow, game.phase !== 'playing' && styles.auctionMiddleRow]}>
             <SeatPanel game={game} player={1} position="side" />
             <View style={styles.tableCenter}>
-              {game.result ? (
-                <View style={styles.resultMessage}>
-                  <Text style={[styles.turnText, styles.resultTitle, resultToneStyle]}>
-                    {game.result.title}
-                  </Text>
-                  <Text style={[styles.turnText, styles.resultDetail, resultToneStyle]}>
-                    {game.result.points}
-                  </Text>
-                  <Text style={[styles.turnText, styles.resultDetail, resultToneStyle]}>
-                    {game.result.tokens}
-                  </Text>
-                </View>
-              ) : (
+              {!game.result ? (
                 <Text style={styles.turnText}>
                   {game.phase === 'bidding'
                     ? game.turn === 0 ? 'Your turn to bid' : `${SEAT_NAMES[game.turn]} is bidding…`
@@ -409,20 +535,38 @@ export default function App() {
                       ? game.turn === 0 ? 'Choose the trump suit' : `${SEAT_NAMES[game.turn]} is choosing trump…`
                       : userCanPlay ? 'Your move' : `${SEAT_NAMES[game.turn]} is playing…`}
                 </Text>
-              )}
+              ) : null}
               <View
                 style={[
                   styles.trickBoard,
                   game.phase !== 'playing' && styles.auctionBoard,
                 ]}
               >
-                {game.phase === 'bidding' ? (
+                {game.result ? (
+                  <View style={styles.resultMessage}>
+                    <Text style={[styles.turnText, styles.resultTitle, resultToneStyle]}>
+                      {game.result.title}
+                    </Text>
+                    <Text style={[styles.turnText, styles.resultDetail, resultToneStyle]}>
+                      {game.result.points}
+                    </Text>
+                    <Text style={[styles.turnText, styles.resultDetail, resultToneStyle]}>
+                      {game.result.tokens}
+                    </Text>
+                  </View>
+                ) : game.phase === 'bidding' ? (
                   <View style={styles.auctionSummary}>
                     <Text style={styles.auctionHeading}>
-                      {game.notice ?? (game.currentBid === null ? 'Opening bid' : 'Current bid')}
+                      {game.notice ?? (
+                        game.currentBid === null
+                          ? activePlayerMustOpen ? 'Minimum opening bid required' : 'Opening bid'
+                          : 'Current bid'
+                      )}
                     </Text>
                     <Text style={styles.auctionBid}>
-                      {game.currentBid === null ? `${openingBid} points` : `${game.currentBid} points`}
+                      {game.currentBid === null
+                        ? `${activePlayerMustOpen ? MINIMUM_BID : openingBid} points`
+                        : `${game.currentBid} points`}
                     </Text>
                     {game.winningBidder !== null ? (
                       <Text style={styles.auctionLeader}>
@@ -478,7 +622,7 @@ export default function App() {
               ) : null}
               {game.phase === 'bidding' && game.turn === 0 && !game.result ? (
                 <>
-                  {game.currentBid === null ? (
+                  {game.currentBid === null && !userMustOpen ? (
                     <View style={styles.openingBidSelector}>
                       <Pressable
                         accessibilityRole="button"
@@ -519,7 +663,7 @@ export default function App() {
                         onPress={() => setGame((current) => {
                           if (!current) return current;
                           const bid = current.currentBid === null
-                            ? openingBid
+                            ? mustOpenAtMinimum(current, 0) ? MINIMUM_BID : openingBid
                             : nextBid(current.currentBid);
                           return bid === null ? current : bidPractice(current, 0, bid);
                         })}
@@ -527,19 +671,28 @@ export default function App() {
                       >
                         <Text style={styles.bidButtonText}>
                           {game.currentBid === null
-                            ? `Bid ${openingBid}`
+                            ? `Bid ${userMustOpen ? MINIMUM_BID : openingBid}`
                             : `Raise to ${nextBid(game.currentBid)}`}
                         </Text>
                       </Pressable>
                     ) : null}
                     <Pressable
                       accessibilityRole="button"
+                      accessibilityLabel={userMustOpen ? 'Minimum opening bid required' : 'Pass'}
+                      accessibilityState={{ disabled: userMustOpen }}
+                      disabled={userMustOpen}
                       onPress={() => setGame((current) => current
                         ? passPracticeBid(current, 0)
                         : current)}
-                      style={({ pressed }) => [styles.passButton, pressed && styles.suitPressed]}
+                      style={({ pressed }) => [
+                        styles.passButton,
+                        userMustOpen && styles.requiredBidButton,
+                        pressed && !userMustOpen && styles.suitPressed,
+                      ]}
                     >
-                      <Text style={styles.passButtonText}>Pass</Text>
+                      <Text style={userMustOpen ? styles.requiredBidText : styles.passButtonText}>
+                        {userMustOpen ? 'Bid required' : 'Pass'}
+                      </Text>
                     </Pressable>
                   </View>
                 </>
@@ -664,13 +817,36 @@ export default function App() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#102a22', paddingTop: 52 },
   welcome: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 26, paddingBottom: 30 },
+  helpScreen: { flex: 1, paddingHorizontal: 18, paddingBottom: 14 },
+  helpHeader: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8 },
+  helpTitle: { color: '#f5edda', fontSize: 24, fontWeight: '800', marginTop: 3 },
+  helpBackButton: { backgroundColor: '#19392e', borderColor: '#527b62', borderRadius: 9, borderWidth: 1, paddingHorizontal: 11, paddingVertical: 8 },
+  helpBackText: { color: '#f5edda', fontSize: 11, fontWeight: '800' },
+  helpContent: { paddingBottom: 28 },
+  helpIntro: { color: '#d6e0d8', fontSize: 14, lineHeight: 21, marginBottom: 12, marginTop: 6 },
+  helpSection: { backgroundColor: '#19392e', borderColor: '#315342', borderRadius: 12, borderWidth: 1, marginBottom: 9, padding: 12 },
+  helpSectionTitle: { color: '#d8b56d', fontSize: 13, fontWeight: '800', marginBottom: 4 },
+  helpText: { color: '#d6e0d8', fontSize: 12, lineHeight: 18, marginTop: 5 },
+  helpLinkButton: { alignItems: 'center', backgroundColor: '#19392e', borderColor: '#527b62', borderRadius: 9, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 7 },
+  welcomeHelpLinkButton: { alignSelf: 'center', marginTop: 12 },
+  helpLinkText: { color: '#d8b56d', fontSize: 11, fontWeight: '800' },
   eyebrow: { color: '#9bc8ae', fontSize: 11, fontWeight: '700', letterSpacing: 2 },
   title: { color: '#f5edda', fontSize: 78, fontWeight: '800', letterSpacing: -4, marginTop: 8 },
   pronunciation: { color: '#d8b56d', fontSize: 17, letterSpacing: 1.5, marginTop: -4 },
   intro: { color: '#d6e0d8', fontSize: 16, lineHeight: 24, marginTop: 25, maxWidth: 450 },
-  practiceNote: { backgroundColor: '#19392e', borderColor: '#315342', borderRadius: 16, borderWidth: 1, marginTop: 27, padding: 17 },
-  noteTitle: { color: '#d8b56d', fontSize: 11, fontWeight: '800', letterSpacing: 1.6 },
-  noteText: { color: '#d6e0d8', fontSize: 13, lineHeight: 19, marginTop: 8 },
+  modePrompt: { marginTop: 26 },
+  modeOptions: { gap: 10, marginTop: 10 },
+  modeCard: { alignItems: 'center', borderRadius: 14, borderWidth: 1, flexDirection: 'row', justifyContent: 'space-between', minHeight: 78, paddingHorizontal: 15, paddingVertical: 12 },
+  virtualModeCard: { backgroundColor: '#d8b56d', borderColor: '#e6c878' },
+  onlineModeCard: { backgroundColor: '#19392e', borderColor: '#315342' },
+  modeCardCopy: { flex: 1 },
+  modeCardTitle: { color: '#f5edda', fontSize: 14, fontWeight: '800' },
+  virtualModeTitle: { color: '#1b352a' },
+  modeCardDescription: { color: '#c6d6ca', fontSize: 11, lineHeight: 16, marginTop: 4 },
+  virtualModeDescription: { color: '#315342' },
+  virtualModeArrow: { color: '#1b352a', fontSize: 26, fontWeight: '700', marginLeft: 8 },
+  comingSoonBadge: { backgroundColor: '#102a22', borderColor: '#527b62', borderRadius: 6, borderWidth: 1, marginLeft: 8, paddingHorizontal: 7, paddingVertical: 4 },
+  comingSoonText: { color: '#d8b56d', fontSize: 7, fontWeight: '900', letterSpacing: 0.4 },
   suitPressed: { opacity: 0.78, transform: [{ scale: 0.98 }] },
   redText: { color: '#bd4650' },
   tokenSummary: { color: '#9bc8ae', fontSize: 12, marginTop: 20, textAlign: 'center' },
@@ -725,6 +901,8 @@ const styles = StyleSheet.create({
   bidButtonText: { color: '#1b352a', fontSize: 11, fontWeight: '800' },
   passButton: { alignItems: 'center', backgroundColor: '#19392e', borderColor: '#527b62', borderRadius: 9, borderWidth: 1, flex: 1, justifyContent: 'center', minHeight: 38 },
   passButtonText: { color: '#f5edda', fontSize: 11, fontWeight: '800' },
+  requiredBidButton: { backgroundColor: '#274c3b', borderColor: '#d8b56d' },
+  requiredBidText: { color: '#d8b56d', fontSize: 11, fontWeight: '800' },
   trickCard: { alignItems: 'center', position: 'absolute' },
   playTop: { left: '50%', marginLeft: -25, top: 6 },
   playBottom: { bottom: 6, left: '50%', marginLeft: -25 },

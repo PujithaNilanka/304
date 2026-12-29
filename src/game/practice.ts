@@ -2,6 +2,7 @@ import {
   type Card,
   type PlayedCard,
   type Suit,
+  type TokenLedger,
   BID_INCREMENT,
   CARDS_PER_PLAYER,
   INITIAL_DEAL_CARDS_PER_PLAYER,
@@ -9,6 +10,7 @@ import {
   PLAYER_COUNT,
   SUITS,
   TOTAL_CARD_POINTS,
+  TOKENS_PER_TEAM,
   TRICKS_PER_HAND,
   cardPoints,
   dealCards,
@@ -21,6 +23,7 @@ import {
 } from './rules';
 
 export const PRACTICE_DEALER = PLAYER_COUNT - 1;
+export const OPENING_BID_POINT_THRESHOLD = 9;
 
 export type PracticeResult = {
   title: string;
@@ -61,14 +64,14 @@ export type PracticeGame = {
   points: [number, number];
   tricks: [number, number];
   tricksByPlayer: [number, number, number, number];
-  tokens: [number, number];
+  tokens: TokenLedger;
   result: PracticeResult | null;
   roundWinner: 0 | 1 | null;
   matchWinner: 0 | 1 | null;
 };
 
 export function startPracticeHand(
-  tokens: [number, number],
+  tokens: TokenLedger,
   random: () => number = Math.random,
   dealer = PRACTICE_DEALER,
 ): PracticeGame {
@@ -100,11 +103,23 @@ export function startPracticeHand(
     points: [0, 0],
     tricks: [0, 0],
     tricksByPlayer: [0, 0, 0, 0],
-    tokens: [...tokens],
+    tokens: {
+      won: [...tokens.won],
+      lost: [...tokens.lost],
+    },
     result: null,
     roundWinner: null,
     matchWinner: null,
   };
+}
+
+export function mustOpenAtMinimum(game: PracticeGame, player: number): boolean {
+  if (game.phase !== 'bidding' || game.currentBid !== null) return false;
+  const team = player % 2;
+  return game.hands.some((hand, seat) =>
+    seat % 2 === team
+    && hand.reduce((total, card) => total + cardPoints(card), 0) > OPENING_BID_POINT_THRESHOLD,
+  );
 }
 
 function nextActiveBidder(activeBidders: boolean[], after: number): number {
@@ -152,8 +167,11 @@ export function bidPractice(
   bid: number,
   random: () => number = Math.random,
 ): PracticeGame {
+  const openingBidIsMandatory = mustOpenAtMinimum(game, player);
   const legalBid = game.currentBid === null
-    ? isValidOpeningBid(bid) ? bid : null
+    ? openingBidIsMandatory
+      ? bid === MINIMUM_BID ? MINIMUM_BID : null
+      : isValidOpeningBid(bid) ? bid : null
     : nextBid(game.currentBid);
   if (
     game.phase !== 'bidding'
@@ -196,6 +214,7 @@ export function passPracticeBid(
     game.phase !== 'bidding'
     || player !== game.turn
     || !game.activeBidders[player]
+    || mustOpenAtMinimum(game, player)
   ) {
     return game;
   }
@@ -353,6 +372,9 @@ export function takeComputerTurn(
 ): PracticeGame {
   if (game.phase === 'bidding' && game.turn !== 0) {
     const player = game.turn;
+    if (mustOpenAtMinimum(game, player)) {
+      return bidPractice(game, player, MINIMUM_BID, random);
+    }
     const pointsInHand = game.hands[player].reduce(
       (total, card) => total + cardPoints(card),
       0,
@@ -503,7 +525,9 @@ export function playPracticeCard(
     );
     tokens = score.tokens;
     roundWinner = score.winner;
-    matchWinner = tokens[0] === 0 ? 1 : tokens[1] === 0 ? 0 : null;
+    matchWinner = tokens.lost[0] === TOKENS_PER_TEAM
+      ? 1
+      : tokens.lost[1] === TOKENS_PER_TEAM ? 0 : null;
     const declaringTeamName = declaringTeam === 0 ? 'Your team' : 'The opponents';
     const winningTeamName = score.winner === 0 ? 'Your team' : 'The opponents';
     const tokenResult = `${winningTeamName} gained ${score.tokenTransfer} token${score.tokenTransfer === 1 ? '' : 's'}.`;

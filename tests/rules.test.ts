@@ -4,6 +4,7 @@ import {
   type Card,
   CARDS_PER_PLAYER,
   cardPoints,
+  createTokenLedger,
   createDeck,
   dealCards,
   INITIAL_DEAL_CARDS_PER_PLAYER,
@@ -24,6 +25,7 @@ import {
   canPeekAtFoldedCards,
   choosePracticeTrump,
   getLegalPracticeCards,
+  mustOpenAtMinimum,
   passPracticeBid,
   playPracticeCard,
   startPracticeHand,
@@ -36,8 +38,21 @@ const card = (rank: Card['rank'], suit: Card['suit']): Card => ({
   suit,
 });
 
+function makeNonQualifyingOpeningGame(game: PracticeGame): PracticeGame {
+  const cards = [...game.hands.flat(), ...game.undealtCards];
+  const queens = cards.filter(({ rank }) => rank === 'Q').slice(0, 3);
+  const kings = cards.filter(({ rank }) => rank === 'K').slice(0, 3);
+  const reservedIds = new Set([...queens, ...kings].map(({ id }) => id));
+  const remaining = cards.filter(({ id }) => !reservedIds.has(id));
+  return {
+    ...game,
+    hands: [queens, remaining.slice(0, 3), kings, remaining.slice(3, 6)],
+    undealtCards: remaining.slice(6),
+  };
+}
+
 function makeClosedTrumpGame(bid = 160): PracticeGame {
-  let game = startPracticeHand([11, 11], () => 0.5);
+  let game = makeNonQualifyingOpeningGame(startPracticeHand(createTokenLedger(), () => 0.5));
   game = bidPractice(game, 0, bid);
   game = passPracticeBid(game, 1);
   game = passPracticeBid(game, 2);
@@ -119,7 +134,7 @@ describe('304 card rules', () => {
   });
 
   it('lets the opening bidder choose a higher bid while later bids raise by one step', () => {
-    const game = startPracticeHand([11, 11], () => 0.5);
+    const game = makeNonQualifyingOpeningGame(startPracticeHand(createTokenLedger(), () => 0.5));
     const openingBid = bidPractice(game, 0, 190);
     assert.equal(openingBid.currentBid, 190);
     assert.equal(bidPractice(game, 0, 195), game);
@@ -196,34 +211,53 @@ describe('304 card rules', () => {
   });
 
   it('awards one token when the bidding team makes its contract', () => {
-    assert.deepEqual(scoreContract(190, 190, 0, [11, 11]), {
-      success: true, tokens: [12, 10], winner: 0, tokenTransfer: 1,
+    assert.deepEqual(scoreContract(190, 190, 0, createTokenLedger()), {
+      success: true,
+      tokens: { won: [1, 0], lost: [0, 1] },
+      winner: 0,
+      tokenTransfer: 1,
     });
   });
 
   it('awards two tokens to defenders when the bidding team fails', () => {
-    assert.deepEqual(scoreContract(220, 219, 1, [11, 11]), {
-      success: false, tokens: [13, 9], winner: 0, tokenTransfer: 2,
+    assert.deepEqual(scoreContract(220, 219, 1, createTokenLedger()), {
+      success: false,
+      tokens: { won: [2, 0], lost: [0, 2] },
+      winner: 0,
+      tokenTransfer: 2,
     });
   });
 
   it('awards one extra token when the winning team takes all 304 points', () => {
-    assert.deepEqual(scoreContract(160, TOTAL_CARD_POINTS, 0, [11, 11]), {
-      success: true, tokens: [13, 9], winner: 0, tokenTransfer: 2,
+    assert.deepEqual(scoreContract(160, TOTAL_CARD_POINTS, 0, createTokenLedger()), {
+      success: true,
+      tokens: { won: [2, 0], lost: [0, 2] },
+      winner: 0,
+      tokenTransfer: 2,
     });
-    assert.deepEqual(scoreContract(160, 0, 0, [11, 11]), {
-      success: false, tokens: [8, 14], winner: 1, tokenTransfer: 3,
+    assert.deepEqual(scoreContract(160, 0, 0, createTokenLedger()), {
+      success: false,
+      tokens: { won: [0, 3], lost: [3, 0] },
+      winner: 1,
+      tokenTransfer: 3,
     });
   });
 
-  it('limits token transfers to the losing team’s available tokens', () => {
-    assert.deepEqual(scoreContract(160, 0, 0, [1, 11]), {
-      success: false, tokens: [0, 12], winner: 1, tokenTransfer: 1,
+  it('limits token transfers to the losing team’s remaining own-color tokens', () => {
+    const tokens = createTokenLedger();
+    tokens.won = [10, 10];
+    tokens.lost = [10, 10];
+
+    assert.deepEqual(scoreContract(160, 0, 0, tokens), {
+      success: false,
+      tokens: { won: [10, 11], lost: [11, 10] },
+      winner: 1,
+      tokenTransfer: 1,
     });
   });
 
   it('deals three cards before bidding and the rest after the winner chooses trump', () => {
-    const initialGame = startPracticeHand([11, 11], () => 0.5);
+    const initialGame = startPracticeHand(createTokenLedger(), () => 0.5);
     assert.equal(initialGame.phase, 'bidding');
     assert.equal(initialGame.turn, 0);
     assert.deepEqual(initialGame.hands.map((hand) => hand.length), [3, 3, 3, 3]);
@@ -443,7 +477,7 @@ describe('304 card rules', () => {
         ? spades[3 + nextSpade++]
         : otherSuits[nextOther++],
     );
-    const initialGame = startPracticeHand([11, 11], () => 0.5, 3);
+    const initialGame = startPracticeHand(createTokenLedger(), () => 0.5, 3);
     const auction: PracticeGame = {
       ...initialGame,
       hands: [
@@ -471,7 +505,7 @@ describe('304 card rules', () => {
     assert.equal(nextDealer(0), 1);
     assert.throws(() => nextDealer(PLAYER_COUNT), RangeError);
 
-    let auction = startPracticeHand([11, 11], () => 0.5, 3);
+    let auction = startPracticeHand(createTokenLedger(), () => 0.5, 3);
     auction = bidPractice(auction, 0, 160);
     auction = passPracticeBid(auction, 1);
     auction = passPracticeBid(auction, 2);
@@ -486,7 +520,15 @@ describe('304 card rules', () => {
   });
 
   it('redeals when every player passes without opening the auction', () => {
-    let game = startPracticeHand([11, 11], () => 0.5);
+    const initialGame = startPracticeHand(createTokenLedger(), () => 0.5);
+    let game = {
+      ...initialGame,
+      hands: Array.from({ length: PLAYER_COUNT }, () => [
+        card('Q', 'spades'),
+        card('Q', 'hearts'),
+        card('Q', 'clubs'),
+      ]),
+    };
     for (let player = 0; player < PLAYER_COUNT; player += 1) {
       game = passPracticeBid(game, player, () => 0.5);
     }
@@ -495,11 +537,48 @@ describe('304 card rules', () => {
     assert.equal(game.currentBid, null);
     assert.equal(game.notice, 'Everyone passed. A new deal is ready.');
     assert.deepEqual(game.hands.map((hand) => hand.length), [3, 3, 3, 3]);
-    assert.deepEqual(game.tokens, [11, 11]);
+    assert.deepEqual(game.tokens, createTokenLedger());
+  });
+
+  it('requires a qualifying team to open at 160 and allows the opposing team to raise', () => {
+    const initialGame = startPracticeHand(createTokenLedger(), () => 0.5);
+    const hands = initialGame.hands.map((hand) => [...hand]);
+    hands[0] = [card('Q', 'spades'), card('Q', 'hearts'), card('Q', 'clubs')];
+    hands[2] = [card('K', 'spades'), card('K', 'hearts'), card('K', 'clubs')];
+    const boundaryGame = { ...initialGame, hands };
+
+    assert.equal(mustOpenAtMinimum(boundaryGame, 0), false);
+    assert.notEqual(passPracticeBid(boundaryGame, 0), boundaryGame);
+
+    hands[2] = [card('10', 'spades'), card('Q', 'diamonds'), card('K', 'diamonds')];
+    const qualifyingGame = { ...boundaryGame, hands };
+    assert.equal(mustOpenAtMinimum(qualifyingGame, 0), true);
+    assert.equal(passPracticeBid(qualifyingGame, 0), qualifyingGame);
+    assert.equal(bidPractice(qualifyingGame, 0, 170), qualifyingGame);
+
+    const openingBid = bidPractice(qualifyingGame, 0, 160);
+    assert.equal(openingBid.currentBid, 160);
+    assert.equal(mustOpenAtMinimum(openingBid, 2), false);
+
+    const opposingRaise = bidPractice(openingBid, 1, 170);
+    assert.equal(opposingRaise.currentBid, 170);
+    assert.notEqual(passPracticeBid(opposingRaise, 2), opposingRaise);
+  });
+
+  it('makes a computer open at 160 when their partner has more than 9 points', () => {
+    const initialGame = startPracticeHand(createTokenLedger(), () => 0.5);
+    const hands = initialGame.hands.map((hand) => [...hand]);
+    hands[1] = [card('Q', 'spades'), card('Q', 'hearts'), card('Q', 'clubs')];
+    hands[3] = [card('10', 'spades'), card('Q', 'diamonds'), card('K', 'diamonds')];
+    const auction = { ...initialGame, hands, turn: 1 };
+
+    const opened = takeComputerTurn(auction);
+    assert.equal(opened.currentBid, 160);
+    assert.equal(opened.winningBidder, 1);
   });
 
   it('lets a computer raise once with over 60 points and choose its strongest suit', () => {
-    const initialGame = startPracticeHand([11, 11], () => 0.5);
+    const initialGame = startPracticeHand(createTokenLedger(), () => 0.5);
     const hands = initialGame.hands.map((hand) => [...hand]);
     hands[1] = [card('J', 'hearts'), card('9', 'hearts'), card('A', 'spades')];
     const auction = {
@@ -528,7 +607,7 @@ describe('304 card rules', () => {
   });
 
   it('makes a computer pass when its initial hand has exactly 60 points', () => {
-    const initialGame = startPracticeHand([11, 11], () => 0.5);
+    const initialGame = startPracticeHand(createTokenLedger(), () => 0.5);
     const hands = initialGame.hands.map((hand) => [...hand]);
     hands[1] = [card('J', 'spades'), card('9', 'hearts'), card('10', 'clubs')];
     const auction = {
@@ -546,7 +625,10 @@ describe('304 card rules', () => {
   });
 
   it('plays a complete practice hand and ends the match when a team runs out of tokens', () => {
-    let game = startPracticeHand([1, 1], () => 0.5);
+    const tokens = createTokenLedger();
+    tokens.won = [10, 10];
+    tokens.lost = [10, 10];
+    let game = startPracticeHand(tokens, () => 0.5);
     assert.equal(playPracticeCard(game, 0, game.hands[0][0].id), game);
     game = bidPractice(game, 0, 160, () => 0.5);
 
@@ -570,11 +652,11 @@ describe('304 card rules', () => {
     assert.equal(game.tricksByPlayer.reduce((sum, count) => sum + count, 0), 6);
     assert.equal(game.points[0] + game.points[1], TOTAL_CARD_POINTS);
     assert.deepEqual(game.hands.map((hand) => hand.length), [0, 0, 0, 0]);
-    assert.equal(game.tokens[0] + game.tokens[1], 2);
     const matchWinner = game.matchWinner;
     assert.ok(matchWinner === 0 || matchWinner === 1);
     assert.equal(game.roundWinner, matchWinner);
-    assert.equal(game.tokens[1 - matchWinner], 0);
+    assert.equal(game.tokens.lost[1 - matchWinner], 11);
+    assert.equal(game.tokens.won[matchWinner], 11);
     assert.match(game.result?.title ?? '', /^Congratulations!/);
   });
 });
