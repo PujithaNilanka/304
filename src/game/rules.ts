@@ -5,8 +5,11 @@ export const RANKS = ['Q', 'K', '10', 'A', '9', 'J'] as const;
 export type Rank = (typeof RANKS)[number];
 export const PLAYER_COUNT = 4;
 export const CARDS_PER_PLAYER = 6;
+export const INITIAL_DEAL_CARDS_PER_PLAYER = 3;
 export const TRICKS_PER_HAND = CARDS_PER_PLAYER;
 export const TOTAL_CARD_POINTS = 304;
+export const MINIMUM_BID = 160;
+export const BID_INCREMENT = 10;
 
 export type Card = {
   id: string;
@@ -56,17 +59,24 @@ export function shuffleDeck(random: () => number = Math.random): Card[] {
   return deck;
 }
 
-export function dealCards(deck: Card[], dealer: number): Card[][] {
-  const deckSize = PLAYER_COUNT * CARDS_PER_PLAYER;
+export function dealCards(
+  deck: Card[],
+  dealer: number,
+  cardsPerPlayer = CARDS_PER_PLAYER,
+): Card[][] {
+  if (!Number.isInteger(cardsPerPlayer) || cardsPerPlayer < 1 || cardsPerPlayer > CARDS_PER_PLAYER) {
+    throw new RangeError(`Cards per player must be between 1 and ${CARDS_PER_PLAYER}.`);
+  }
+  const deckSize = PLAYER_COUNT * cardsPerPlayer;
   if (deck.length !== deckSize || new Set(deck.map((card) => card.id)).size !== deckSize) {
-    throw new Error(`A 304 deal requires one complete, unique ${deckSize}-card deck.`);
+    throw new Error(`A deal requires exactly ${deckSize} unique cards.`);
   }
   if (!Number.isInteger(dealer) || dealer < 0 || dealer >= PLAYER_COUNT) {
     throw new RangeError(`Dealer must be a seat from 0 to ${PLAYER_COUNT - 1}.`);
   }
 
   const hands = Array.from({ length: PLAYER_COUNT }, () => [] as Card[]);
-  for (let round = 0; round < CARDS_PER_PLAYER; round += 1) {
+  for (let round = 0; round < cardsPerPlayer; round += 1) {
     for (let offset = 1; offset <= PLAYER_COUNT; offset += 1) {
       const player = (dealer + offset) % PLAYER_COUNT;
       hands[player].push(deck[round * PLAYER_COUNT + offset - 1]);
@@ -75,8 +85,22 @@ export function dealCards(deck: Card[], dealer: number): Card[][] {
   return hands;
 }
 
+export function nextDealer(dealer: number): number {
+  if (!Number.isInteger(dealer) || dealer < 0 || dealer >= PLAYER_COUNT) {
+    throw new RangeError(`Dealer must be a seat from 0 to ${PLAYER_COUNT - 1}.`);
+  }
+  return (dealer + 1) % PLAYER_COUNT;
+}
+
 export function cardPoints(card: Card): number {
   return POINTS[card.rank];
+}
+
+export function sortCardsBySuitAndPoints(cards: Card[]): Card[] {
+  return [...cards].sort((first, second) =>
+    SUITS.indexOf(first.suit) - SUITS.indexOf(second.suit)
+      || cardPoints(second) - cardPoints(first),
+  );
 }
 
 export function getLegalCards(hand: Card[], leadSuit?: Suit): Card[] {
@@ -136,15 +160,32 @@ export function scoreContract(
   }
 
   const success = declaringPoints >= bid;
-  const nominalTransfer = success
-    ? bid < 200 ? 1 : bid < 250 ? 2 : 3
-    : bid < 200 ? 2 : bid < 250 ? 3 : 4;
   const winner = (success ? declaringTeam : (1 - declaringTeam)) as 0 | 1;
   const loser = (1 - winner) as 0 | 1;
+  const winningPoints = success
+    ? declaringPoints
+    : TOTAL_CARD_POINTS - declaringPoints;
+  const nominalTransfer = (success ? 1 : 2)
+    + (winningPoints === TOTAL_CARD_POINTS ? 1 : 0);
   const tokenTransfer = Math.min(nominalTransfer, tokens[loser]);
   const nextTokens: [number, number] = [...tokens];
   nextTokens[winner] += tokenTransfer;
   nextTokens[loser] = Math.max(0, nextTokens[loser] - tokenTransfer);
 
   return { success, tokens: nextTokens, winner, tokenTransfer };
+}
+
+export function nextBid(currentBid: number | null): number | null {
+  if (currentBid === null) return MINIMUM_BID;
+  if (currentBid >= TOTAL_CARD_POINTS) return null;
+  return Math.min(currentBid + BID_INCREMENT, TOTAL_CARD_POINTS);
+}
+
+export function previousBid(currentBid: number): number {
+  if (currentBid <= MINIMUM_BID) return MINIMUM_BID;
+  if (currentBid >= TOTAL_CARD_POINTS) {
+    return MINIMUM_BID
+      + Math.floor((TOTAL_CARD_POINTS - MINIMUM_BID) / BID_INCREMENT) * BID_INCREMENT;
+  }
+  return Math.max(MINIMUM_BID, currentBid - BID_INCREMENT);
 }
